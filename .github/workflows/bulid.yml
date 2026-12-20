@@ -1,4 +1,4 @@
-name: Build Apk
+name: Build Robot Favce Refux Engine (APK)
 
 on:
   push:
@@ -14,16 +14,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Buka ZIP proyek
+      - name: Cari dan siapkan proyek
         run: |
-          if [ -f robot-favce-refux-v2.zip ]; then unzip -q -o robot-favce-refux-v2 -d .; fi
-          # buang blok yang tidak perlu (jika ada) supaya build lebih aman
+          if [ ! -f settings.gradle.kts ] && [ ! -f settings.gradle ]; then
+            for z in *.zip; do
+              [ -f "$z" ] || continue
+              echo "Membuka $z"
+              unzip -q -o "$z" -d . || true
+              if [ -f settings.gradle.kts ]; then break; fi
+            done
+          fi
+          S=$(find . -maxdepth 4 \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -not -path './.git/*' | head -1)
+          if [ -z "$S" ]; then
+            echo "Tidak ketemu settings.gradle.kts. Isi repo:"
+            ls -la
+            exit 1
+          fi
+          P=$(dirname "$S")
+          echo "Proyek ada di: $P"
+          echo "PROJECT_DIR=$P" >> "$GITHUB_ENV"
+
+      - name: Rapikan build.gradle.kts
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
           sed -i '/androidResources {/,/^    }/d' app/build.gradle.kts || true
-          # tambal bentrok nama setGender (berlaku walau ZIP lama yang terbaca)
-          D=app/src/main/java/com/robotwajah/app
-          sed -i 's/fun setGender(g: String)/fun changeGender(g: String)/' $D/FaceController.kt || true
-          sed -i 's/face.setGender(it)/face.changeGender(it)/' $D/MainActivity.kt || true
-          grep -rn "Gender" $D | head
           ls
 
       - uses: actions/setup-java@v4
@@ -42,10 +56,12 @@ jobs:
           gradle-version: 8.9
 
       - name: Build APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: gradle assembleDebug --no-daemon --stacktrace --console=plain > build.log 2>&1
 
       - name: Ringkasan hasil
         if: always()
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           {
             echo '### Hasil build'
@@ -68,17 +84,17 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log-favce-refux
-          path: build.log
+          path: ${{ env.PROJECT_DIR }}/build.log
 
       - name: Simpan APK
         uses: actions/upload-artifact@v4
         with:
           name: RobotFavceRefuxEngine-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
 
       - name: Rilis APK (unduh langsung dari tab Releases)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: favce-refux-terbaru
           name: Robot Favce Refux Engine (terbaru)
-          files: app/build/outputs/apk/debug/*.apk
+          files: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
