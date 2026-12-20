@@ -1,50 +1,84 @@
-name: Build Robot Favce Refux Engine (APK)
+name: Build Apk
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup JDK 17
-        uses: actions/setup-java@v4
+      - name: Buka ZIP proyek
+        run: |
+          if [ -f robot-favce-refux-v2.zip ]; then unzip -q -o robot-favce-refux-v2 -d .; fi
+          # buang blok yang tidak perlu (jika ada) supaya build lebih aman
+          sed -i '/androidResources {/,/^    }/d' app/build.gradle.kts || true
+          # tambal bentrok nama setGender (berlaku walau ZIP lama yang terbaca)
+          D=app/src/main/java/com/robotwajah/app
+          sed -i 's/fun setGender(g: String)/fun changeGender(g: String)/' $D/FaceController.kt || true
+          sed -i 's/face.setGender(it)/face.changeGender(it)/' $D/MainActivity.kt || true
+          grep -rn "Gender" $D | head
+          ls
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Siapkan Android SDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
 
-      - name: Install SDK packages
-        run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon --stacktrace --console=plain > build.log 2>&1
 
-      - name: Build Debug APK
+      - name: Ringkasan hasil
+        if: always()
         run: |
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
+          {
+            echo '### Hasil build'
+            if ls app/build/outputs/apk/debug/*.apk >/dev/null 2>&1; then
+              echo 'BERHASIL. APK sudah dibuat.'
+            else
+              echo 'GAGAL. Baris error:'
+              echo '```'
+              grep -E '^e: |error:|What went wrong|Execution failed|Could not' -A4 build.log | head -60
+              echo '```'
+              echo 'Akhir log:'
+              echo '```'
+              tail -n 30 build.log
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload APK
+      - name: Simpan log build
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Robot-Favce-Refux-Engine-APK
-          path: "**/build/outputs/apk/debug/*.apk"
-          if-no-files-found: error
+          name: build-log-favce-refux
+          path: build.log
+
+      - name: Simpan APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RobotFavceRefuxEngine-APK
+          path: app/build/outputs/apk/debug/*.apk
+
+      - name: Rilis APK (unduh langsung dari tab Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: favce-refux-terbaru
+          name: Robot Favce Refux Engine (terbaru)
+          files: app/build/outputs/apk/debug/*.apk
